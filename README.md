@@ -183,7 +183,9 @@ when the screen is off or the desktop is covered.
 ## Versions
 
 Releases are named after the date they were pushed, in the form **V.yyyy-mm-dd** (for example
-`V.2026-12-09`). The same date, as `yyyy.mm.dd`, is the app's version number in macOS.
+`V.2026-12-09`), and `./release.sh` builds the `.dmg` for today's date unless another is given.
+Inside the app, where macOS only accepts numbers separated by dots, the same date becomes the
+version number: `2026.12.9` for `V.2026-12-09`.
 
 ## Contributing
 

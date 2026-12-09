@@ -4,11 +4,17 @@
 #
 # Prepara il .dmg da allegare a una Release di GitHub: app universale (Apple Silicon e Intel)
 # con pagina e immagini incluse, firmata in locale ("ad hoc"), più l'impronta SHA-256.
-# Uso: ./release.sh 1.0.0      → dist/AstroSfondo-1.0.0.dmg e dist/AstroSfondo-1.0.0.dmg.sha256
+# Le versioni portano la data di pubblicazione: V.aaaa-mm-gg (oggi, se non indicata).
+# Uso: ./release.sh [aaaa-mm-gg]   → dist/AstroSfondo-V.aaaa-mm-gg.dmg e il relativo .sha256
 set -euo pipefail
 cd "${0:A:h}"
 
-VERSION=${1:?"Uso: ./release.sh <versione>, ad esempio ./release.sh 1.0.0"}
+DAY=${1:-$(date +%Y-%m-%d)}
+[[ $DAY == <-><-><-><->-<-><->-<-><-> ]] || { echo "Data non valida: $DAY (formato aaaa-mm-gg)" >&2; exit 1; }
+VERSION="V.$DAY"
+# macOS vuole numeri separati da punti: V.2026-12-09 diventa 2026.12.9 (build 20261209)
+BUNDLE_VERSION="${DAY[1,4]}.$((10#${DAY[6,7]})).$((10#${DAY[9,10]}))"
+BUILD_NUMBER="${DAY//-/}"
 OUT=dist
 APP="$OUT/Astro Sfondo.app"
 DMG="$OUT/AstroSfondo-$VERSION.dmg"
@@ -27,8 +33,8 @@ rm "$OUT"/AstroSfondo-arm64 "$OUT"/AstroSfondo-x86_64
 # Senza AstroWebRoot l'app usa la pagina contenuta in sé stessa invece della cartella del progetto
 cp app/Info.plist "$APP/Contents/Info.plist"
 plutil -remove AstroWebRoot "$APP/Contents/Info.plist"
-plutil -replace CFBundleShortVersionString -string "$VERSION" "$APP/Contents/Info.plist"
-plutil -replace CFBundleVersion -string "$VERSION" "$APP/Contents/Info.plist"
+plutil -replace CFBundleShortVersionString -string "$BUNDLE_VERSION" "$APP/Contents/Info.plist"
+plutil -replace CFBundleVersion -string "$BUILD_NUMBER" "$APP/Contents/Info.plist"
 cp app/AppIcon.icns "$APP/Contents/Resources/"
 rsync -a --exclude debug.html --exclude config.local.js --exclude README.md web/ "$APP/Contents/Resources/web/"
 
