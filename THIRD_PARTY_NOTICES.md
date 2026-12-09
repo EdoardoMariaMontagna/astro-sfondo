@@ -1,9 +1,9 @@
-# Componenti di terzi
+# Third-party notices
 
 ## three.js 0.170.0 (`web/vendor/three.module.min.js`)
 
-Licenza MIT, compatibile con la AGPL-3.0. Il file è distribuito senza modifiche, con la sua
-intestazione originale.
+MIT licence, compatible with the AGPL-3.0. The file is distributed unmodified, with its original
+header.
 
 ```
 The MIT License
@@ -29,21 +29,40 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-## Immagini di Terra e Luna (`web/textures/`)
+## Earth and Moon imagery (`web/textures/`)
 
-Tutte di pubblico dominio (immagini NASA). Sono state ridimensionate e, dove indicato, elaborate.
+All files have been resized and, where stated, composited or processed.
 
-| File | Origine | Crediti |
+| File | Source | Licence and credit |
 |---|---|---|
-| `terra_giorno.jpg` | *Blue Marble 2002*, [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Blue_Marble_2002.jpg) (da NASA Visible Earth) | NASA Goddard Space Flight Center, immagine di Reto Stöckli; miglioramenti di Robert Simmon; dati MODIS Land Group |
-| `terra_oceani.jpg` | Maschera degli oceani ricavata da *Blue Marble 2002* | come sopra |
-| `terra_notte.jpg` | *Earth at Night 2012* (Black Marble), [NASA SVS 30028](https://svs.gsfc.nasa.gov/30028); solo le luci, isolate dal fondo | NASA Earth Observatory e NASA's Scientific Visualization Studio, visualizzazione di Robert Simmon; dati Suomi NPP VIIRS |
-| `luna.jpg` | *CGI Moon Kit*, [NASA SVS 4720](https://svs.gsfc.nasa.gov/4720) (`lroc_color_poles_2k.tif`) | NASA's Scientific Visualization Studio, Ernie Wright; scienziato Noah Petro; dati Lunar Reconnaissance Orbiter (LROC) |
+| `terra_giorno.jpg` | *Sentinel-2 cloudless 2016*, WMS layer `s2cloudless` of [EOX Maps](https://s2maps.eu); south of about 55°S, where the mosaic is a flat white, the Antarctic ice sheet is taken from *Blue Marble 2002* (below) | **CC BY 4.0**. Sentinel-2 cloudless – https://s2maps.eu by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016). Sentinel-2 is a mission of the European Space Agency (ESA) within the EU Copernicus programme. |
+| `terra_oceani.jpg` | Ocean mask derived from `terra_giorno.jpg` | as above |
+| `terra_notte.jpg` | *Earth at Night 2012* (Black Marble), [NASA SVS 30028](https://svs.gsfc.nasa.gov/30028); city lights only, separated from the background | Public domain. NASA Earth Observatory and NASA's Scientific Visualization Studio, visualisation by Robert Simmon; Suomi NPP VIIRS data |
+| `luna.jpg` | *CGI Moon Kit*, [NASA SVS 4720](https://svs.gsfc.nasa.gov/4720) (`lroc_color_poles_2k.tif`) | Public domain. NASA's Scientific Visualization Studio, Ernie Wright; scientist Noah Petro; Lunar Reconnaissance Orbiter (LROC) data |
+| Antarctica in `terra_giorno.jpg` | *Blue Marble 2002*, [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Blue_Marble_2002.jpg) (from NASA Visible Earth) | Public domain. NASA Goddard Space Flight Center, image by Reto Stöckli; enhancements by Robert Simmon; MODIS Land Group data |
 
-Le nuvole non vengono da immagini: le genera `web/nuvole.js` all'avvio.
+Newer Sentinel-2 cloudless editions (2018 onwards) are released under CC BY-NC-SA 4.0, which is
+not compatible with the AGPL; only the 2016 edition, under CC BY 4.0, is used here.
 
-## Algoritmi astronomici
+Clouds are not imagery: `web/nuvole.js` generates them at start-up.
 
-Le formule di `web/astro.js` seguono *How to compute planetary positions* di Paul Schlyter,
-comprese le perturbazioni lunari principali. Il codice è originale: dall'opera si riprendono
-solo metodi e costanti numeriche.
+## Copernicus data downloaded at run time (not included in this repository)
+
+The app downloads these files with `/usr/bin/curl` into
+`~/Library/Application Support/AstroSfondo/copernicus/` and shows their source on screen.
+
+| Data | Source | Licence and credit |
+|---|---|---|
+| Daily global mean near-surface air temperature, 1940 to date, and its anomaly relative to 1991-2020 | [Climate Pulse](https://pulse.climate.copernicus.eu), Copernicus Climate Change Service (C3S) at ECMWF, from ERA5 | Copernicus licence: free and open use with attribution. Generated using Copernicus Climate Change Service information. |
+| Daily map of the near-surface air temperature anomaly (ERA5, 0.25°, "rg16" encoding) | Climate Pulse, C3S at ECMWF | as above |
+| Total column ozone (CAMS global forecast, 3-hourly) | ECMWF public WMS, layer `composition_o3_totalcolumn`, Copernicus Atmosphere Monitoring Service (CAMS) | Copernicus licence: free and open use with attribution. Generated using Copernicus Atmosphere Monitoring Service information. |
+
+Warming relative to pre-industrial times is the ERA5 anomaly relative to 1991-2020 plus 0.88 °C,
+the difference between 1991-2020 and 1850-1900 that C3S uses in its *Global Climate Highlights*
+(for 2024: +0.72 °C relative to 1991-2020, +1.60 °C relative to 1850-1900).
+
+## Astronomical algorithms
+
+The formulae in `web/astro.js` follow *How to compute planetary positions* by Paul Schlyter,
+including the main lunar perturbations. The code is original: only methods and numerical
+constants are taken from that work.

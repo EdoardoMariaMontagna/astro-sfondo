@@ -29,6 +29,122 @@ let launchAgent = "gui/\(getuid())/local.astrosfondo"
 let verifyAgent = "gui/\(getuid())/local.astrosfondo.verifica"
 // Impostazioni personali per chi installa dal .dmg: l'interno dell'app firmata non è modificabile
 let personalConfig = supportFolder.appendingPathComponent("config.local.js")
+// Dati Copernicus scaricati dall'app, serviti alla pagina come astro://app/dati/...
+let copernicusFolder: URL = {
+    let url = supportFolder.appendingPathComponent("copernicus", isDirectory: true)
+    try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    return url
+}()
+
+// Livelli di dati che si possono sovrapporre al globo
+enum ClimateLayer: String, CaseIterable {
+    case none, temperature = "t2m", ozone = "o3"
+
+    var title: String {
+        switch self {
+        case .none: return "Vista naturale"
+        case .temperature: return "Anomalia di temperatura · ERA5 (Copernicus C3S)"
+        case .ozone: return "Ozono totale · CAMS (Copernicus)"
+        }
+    }
+
+    static var current: ClimateLayer {
+        get { ClimateLayer(rawValue: UserDefaults.standard.string(forKey: "climateLayer") ?? "") ?? .none }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: "climateLayer") }
+    }
+}
+
+// Scarica i dati Copernicus con /usr/bin/curl. È un programma di Apple, che i firewall come LuLu
+// consentono già: l'app stessa non apre connessioni, e non serve nuovo permesso a ogni versione.
+// Tutto viene salvato in copernicusFolder, così la pagina funziona anche senza rete.
+final class CopernicusFeed {
+    private let queue = DispatchQueue(label: "local.astrosfondo.copernicus", qos: .utility)
+    private var running = false
+    var onUpdate: (() -> Void)?
+    private(set) var lastSuccess: Date?
+    private(set) var lastError: String?
+
+    private static let pulse = "https://sites.ecmwf.int/data/climatepulse"
+    private static let ozoneWMS = "https://eccharts.ecmwf.int/wms/?token=public&service=WMS&version=1.3.0&request=GetMap"
+        + "&layers=composition_o3_totalcolumn&styles=sh_all_tco3&crs=EPSG:4326&bbox=-90,-180,90,180"
+        + "&width=2048&height=1024&format=image/png&transparent=true"
+
+    private func file(_ name: String) -> URL { copernicusFolder.appendingPathComponent(name) }
+
+    private func readText(_ name: String) -> String? {
+        try? String(contentsOf: file(name), encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    // Scarica in un file temporaneo e lo sostituisce solo se il contenuto ha la firma attesa
+    private func download(_ url: String, to name: String, magic: [UInt8]) -> Bool {
+        let dest = file(name), tmp = file(name + ".part")
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
+        p.arguments = ["-fsSL", "--max-time", "120", "--retry", "2", "-o", tmp.path, url]
+        p.standardError = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { return false }
+        p.waitUntilExit()
+        guard p.terminationStatus == 0, let head = try? FileHandle(forReadingFrom: tmp).read(upToCount: magic.count),
+              Array(head) == magic else {
+            try? FileManager.default.removeItem(at: tmp)
+            return false
+        }
+        _ = try? FileManager.default.replaceItemAt(dest, withItemAt: tmp)
+        return true
+    }
+
+    // Serie e mappe di temperatura escono una volta al giorno; l'ozono ogni 3 ore
+    func refresh(layer: ClimateLayer, force: Bool = false) {
+        queue.async { [self] in
+            guard !running else { return }
+            running = true
+            defer { running = false }
+            var errors: [String] = []
+
+            let statusURL = "\(Self.pulse)/status/climpulse_status.json"
+            if download(statusURL, to: "climpulse_status.json", magic: Array("{".utf8)),
+               let json = try? JSONSerialization.jsonObject(with: Data(contentsOf: file("climpulse_status.json"))) as? [String: Any],
+               let daily = json["daily"] as? Int {
+                let day = String(daily) // AAAAMMGG
+                if force || readText("serie.data") != day {
+                    if download("\(Self.pulse)/data/series/era5_daily_series_2t_global.csv", to: "t2m_globale.csv", magic: Array("#".utf8)) {
+                        try? day.write(to: file("serie.data"), atomically: true, encoding: .utf8)
+                    } else { errors.append("serie della temperatura globale") }
+                }
+                if layer == .temperature, force || readText("t2m.data") != day {
+                    let year = day.prefix(4)
+                    let url = "\(Self.pulse)/maps/webp/daily/2t/anomaly/\(year)/climpulse_map_era5_daily_2t_anomaly_\(day).webp"
+                    if download(url, to: "t2m_anomalia.webp", magic: Array("RIFF".utf8)) {
+                        try? day.write(to: file("t2m.data"), atomically: true, encoding: .utf8)
+                    } else { errors.append("mappa dell'anomalia di temperatura") }
+                }
+            } else { errors.append("stato di Climate Pulse") }
+
+            if layer == .ozone {
+                // passo di 3 ore più recente; se il servizio non l'ha ancora, quello predefinito
+                var cal = Calendar(identifier: .gregorian)
+                cal.timeZone = TimeZone(identifier: "UTC")!
+                let now = Date()
+                let hour = cal.component(.hour, from: now) / 3 * 3
+                let step = cal.date(bySettingHour: hour, minute: 0, second: 0, of: now)!
+                let stamp = ISO8601DateFormatter().string(from: step)
+                if force || readText("ozono.ora") != stamp {
+                    let png: [UInt8] = [0x89, 0x50, 0x4E, 0x47]
+                    if download("\(Self.ozoneWMS)&time=\(stamp)", to: "ozono.png", magic: png)
+                        || download(Self.ozoneWMS, to: "ozono.png", magic: png) {
+                        try? stamp.write(to: file("ozono.ora"), atomically: true, encoding: .utf8)
+                    } else { errors.append("mappa dell'ozono") }
+                }
+            }
+
+            DispatchQueue.main.async { [self] in
+                if errors.isEmpty { lastSuccess = Date(); lastError = nil }
+                else { lastError = "Non scaricati: " + errors.joined(separator: ", ") }
+                onUpdate?()
+            }
+        }
+    }
+}
 
 // Esegue launchctl e ne restituisce il codice di uscita (0 = servizio presente o comando riuscito)
 @discardableResult
@@ -110,16 +226,21 @@ struct VerifyStatus {
 // origine, cosa che WebGL richiede (con file:// le texture verrebbero rifiutate)
 final class LocalFiles: NSObject, WKURLSchemeHandler {
     private let types = ["html": "text/html", "js": "text/javascript", "css": "text/css",
-                         "png": "image/png", "jpg": "image/jpeg", "json": "application/json"]
+                         "png": "image/png", "jpg": "image/jpeg", "json": "application/json",
+                         "webp": "image/webp", "csv": "text/csv", "data": "text/plain", "ora": "text/plain"]
 
     func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
         guard let url = task.request.url else { return }
         let relative = url.path.isEmpty || url.path == "/" ? "index.html" : String(url.path.dropFirst())
         var file = webRoot.appendingPathComponent(relative).standardizedFileURL
+        var root = webRoot.standardizedFileURL.path
         if relative == "config.local.js", !FileManager.default.fileExists(atPath: file.path) {
             file = personalConfig
+        } else if relative.hasPrefix("dati/") {
+            file = copernicusFolder.appendingPathComponent(String(relative.dropFirst(5))).standardizedFileURL
+            root = copernicusFolder.standardizedFileURL.path
         }
-        guard file.path.hasPrefix(webRoot.standardizedFileURL.path + "/") || file == personalConfig,
+        guard file.path.hasPrefix(root + "/") || file == personalConfig,
               let data = try? Data(contentsOf: file) else {
             task.didFailWithError(URLError(.fileDoesNotExist))
             return
@@ -214,6 +335,10 @@ final class WallpaperSync {
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let wallpaper = WallpaperSync()
+    private let feed = CopernicusFeed()
+    private var feedTimer: Timer?
+    private var layerItems: [ClimateLayer: NSMenuItem] = [:]
+    private var dataStatusItem: NSMenuItem?
     private var wallpaperTimer: Timer?
     private var statusTimer: Timer?
     private var verifySignal: DispatchSourceSignal?
@@ -298,6 +423,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self?.statusItem?.button?.performClick(nil)
         }
 
+        // Dati Copernicus: subito dopo l'avvio, poi ogni 3 ore (l'ozono CAMS ha passi di 3 ore)
+        feed.onUpdate = { [weak self] in self?.copernicusDataUpdated() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in self?.feed.refresh(layer: .current) }
+        feedTimer = Timer.scheduledTimer(withTimeInterval: 3 * 3600, repeats: true) { [weak self] _ in
+            self?.feed.refresh(layer: .current)
+        }
+
         // Sfondo di sistema: la prima volta appena la pagina è pronta, poi ogni 3 minuti
         // (in 3 minuti la Terra ruota di 0,75°: la differenza non si vede)
         DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in self?.syncWallpaper() }
@@ -325,6 +457,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self?.applyPause()
                 if !asleep {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self?.syncWallpaper() }
+                    // al risveglio i dati possono essere vecchi: si scarica solo ciò che è cambiato
+                    self?.feed.refresh(layer: .current)
                 }
             }
         }
@@ -345,8 +479,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func buildWindows() {
         windows.forEach { $0.close() }
+        let query = argument("--query") ?? "?layer=\(ClimateLayer.current.rawValue)"
         windows = NSScreen.screens.map {
-            DesktopWindow(screen: $0, configuration: configuration, query: argument("--query") ?? "")
+            DesktopWindow(screen: $0, configuration: configuration, query: query)
         }
         windows.forEach { $0.orderFrontRegardless() }
     }
@@ -406,6 +541,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         pause.target = self
         pauseItem = pause
         menu.addItem(withTitle: "Personalizza luogo e impostazioni…", action: #selector(reveal), keyEquivalent: "").target = self
+
+        // Dati Copernicus: livello sul globo, aggiornamento e stato dell'ultimo scaricamento
+        let dataMenu = NSMenu()
+        for layer in ClimateLayer.allCases {
+            let item = dataMenu.addItem(withTitle: layer.title, action: #selector(chooseLayer(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = layer.rawValue
+            layerItems[layer] = item
+        }
+        dataMenu.addItem(.separator())
+        dataMenu.addItem(withTitle: "Aggiorna i dati adesso", action: #selector(refreshData), keyEquivalent: "").target = self
+        let dataStatus = dataMenu.addItem(withTitle: "", action: nil, keyEquivalent: "")
+        dataStatus.isEnabled = false
+        dataStatusItem = dataStatus
+        menu.addItem(withTitle: "Dati Copernicus", action: nil, keyEquivalent: "").submenu = dataMenu
+        refreshDataMenu()
         if !managedByLaunchd {
             let login = menu.addItem(withTitle: "Apri all'accesso", action: #selector(toggleLoginItem), keyEquivalent: "")
             login.target = self
@@ -420,7 +571,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func menuWillOpen(_ menu: NSMenu) {
         refreshVerifyStatus()
+        refreshDataMenu()
         loginItem?.state = SMAppService.mainApp.status == .enabled ? .on : .off
+    }
+
+    private func refreshDataMenu() {
+        for (layer, item) in layerItems { item.state = layer == .current ? .on : .off }
+        if let error = feed.lastError {
+            dataStatusItem?.title = "⚠︎ \(error)"
+        } else if let time = feed.lastSuccess {
+            let f = DateFormatter()
+            f.locale = Locale(identifier: "it_IT")
+            f.dateFormat = "d MMM, HH:mm"
+            dataStatusItem?.title = "Aggiornati il \(f.string(from: time))"
+        } else {
+            dataStatusItem?.title = "Fonti: Copernicus C3S e CAMS (ECMWF)"
+        }
+    }
+
+    @objc private func chooseLayer(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let layer = ClimateLayer(rawValue: raw) else { return }
+        ClimateLayer.current = layer
+        windows.forEach { $0.webView.evaluateJavaScript("window.astroLayer && window.astroLayer('\(raw)')") }
+        refreshDataMenu()
+        feed.refresh(layer: layer) // scarica la mappa del nuovo livello, se non c'è già
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in self?.syncWallpaper() }
+    }
+
+    @objc private func refreshData() {
+        feed.refresh(layer: .current, force: true)
+    }
+
+    // Nuovi dati salvati: la pagina li rilegge senza ricaricarsi
+    private func copernicusDataUpdated() {
+        windows.forEach { $0.webView.evaluateJavaScript("window.astroData && window.astroData()") }
+        refreshDataMenu()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in self?.syncWallpaper() }
     }
 
     @objc private func toggleLoginItem() {

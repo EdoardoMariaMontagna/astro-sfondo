@@ -116,3 +116,28 @@ li {
   width: calc(var(--unit) * 20);
   height: calc(var(--unit) * 20);
 }
+
+/* Riquadro "Clima": in basso a destra, sotto l'orbita della Luna */
+#clima {
+  position: fixed;
+  right: 4vw;
+  bottom: 5vh;
+  width: calc(var(--unit) * 19);
+  font-size: calc(var(--unit) * 0.92);
+  line-height: 1.4;
+  text-shadow: 0 1px 12px rgba(0, 0, 0, 0.6);
+}
+#clima .big { font-size: 1.3em; }
+#clima canvas { display: block; width: 100%; }
+#clima .profile { height: calc(var(--unit) * 5.4); margin-top: 0.7em; }
+#clima .stripes { height: calc(var(--unit) * 0.9); margin-top: 0.8em; border-radius: 2px; }
+#clima .scale { height: calc(var(--unit) * 0.6); margin-top: 0.6em; border-radius: 2px; }
+#clima .layer { margin-top: 1.1em; padding-top: 0.9em; border-top: 1px solid rgba(205, 214, 238, 0.12); }
+#clima .caption {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 0.25em;
+  font-size: 0.82em;
+  color: var(--faint);
+}
+#clima .source { margin-top: 0.9em; font-size: 0.78em; color: var(--faint); }

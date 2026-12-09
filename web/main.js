@@ -7,6 +7,10 @@ import { CONFIG } from './config.js';
 import { createPanel } from './panel.js';
 import { drawOrrery } from './orrery.js';
 import { cloudPixels } from './nuvole.js';
+import {
+  loadSeries, loadAnomaly, anomalyAt, anomalyTexture, loadOzone, ozoneAt, ozoneHole, ozoneTexture, OZONE_SCALE,
+} from './clima.js';
+import { createClimatePanel } from './clima-pannello.js';
 
 const RAD = Math.PI / 180;
 
@@ -155,6 +159,31 @@ const clouds = new THREE.Mesh(
   }),
 );
 earthSpin.add(clouds);
+
+// Livello di dati Copernicus (anomalia di temperatura o ozono) appena sopra la superficie: ruota con
+// la Terra, resta leggibile anche sul lato notturno e lascia intravedere il chiaroscuro del giorno
+const dataLayer = new THREE.Mesh(
+  new THREE.SphereGeometry(1.003, 160, 80),
+  new THREE.ShaderMaterial({
+    uniforms: { dataMap: { value: null }, sunDir: { value: SUN_DIR } },
+    vertexShader: worldVertex,
+    fragmentShader: /* glsl */ `
+      uniform sampler2D dataMap;
+      uniform vec3 sunDir;
+      varying vec2 vUv;
+      varying vec3 vNormalW;
+      void main() {
+        vec4 d = texture2D(dataMap, vUv);
+        float light = 0.42 + 0.58 * smoothstep(-0.25, 0.3, dot(normalize(vNormalW), sunDir));
+        gl_FragColor = vec4(d.rgb * light, d.a * 0.85);
+        ${outputChunks}
+      }`,
+    transparent: true,
+    depthWrite: false,
+  }),
+);
+dataLayer.visible = false;
+earthSpin.add(dataLayer);
 
 // Asse di rotazione: rende visibile l'inclinazione rispetto al Sole
 const axis = new THREE.Line(
@@ -362,6 +391,7 @@ function resize() {
   stars.material.uniforms.pixelRatio.value = renderer.getPixelRatio();
   homeMarker.material.uniforms.pixelRatio.value = renderer.getPixelRatio();
   slowUpdate(true);
+  climatePanel.redraw();
 }
 
 // ---------------------------------------------------------------- pannello e planetario
@@ -407,6 +437,74 @@ window.astroPause = (p) => {
   if (!p) slowUpdate(true);
 };
 
+// ---------------------------------------------------------------- dati Copernicus
+// L'app scarica i dati in dati/ e chiama astroData() quando cambiano, astroLayer() quando
+// l'utente sceglie un altro livello dal menu. Senza dati la scena resta quella naturale.
+const climatePanel = createClimatePanel(document.getElementById('clima'), CONFIG.location);
+let layer = params.get('layer') || 'none';
+let anomalyGrid = null, ozone = null;
+const textures = {};
+
+function setOverlay(texture) {
+  dataLayer.material.uniforms.dataMap.value = texture;
+  dataLayer.visible = Boolean(texture);
+  clouds.visible = !texture; // le nuvole coprirebbero la mappa
+  lastFrame = -Infinity;
+}
+
+async function showLayer() {
+  const wanted = layer;
+  try {
+    if (wanted === 't2m') {
+      anomalyGrid ??= await loadAnomaly();
+      if (wanted !== layer) return;
+      textures.t2m ??= anomalyTexture(anomalyGrid);
+      setOverlay(textures.t2m);
+      climatePanel.setLayer('t2m', {
+        date: anomalyGrid.date,
+        local: anomalyAt(anomalyGrid, CONFIG.location.lat, CONFIG.location.lon),
+      });
+    } else if (wanted === 'o3') {
+      ozone ??= await loadOzone();
+      if (wanted !== layer) return;
+      textures.o3 ??= ozoneTexture(ozone);
+      setOverlay(textures.o3);
+      climatePanel.setLayer('o3', {
+        time: ozone.time,
+        local: ozoneAt(ozone, CONFIG.location.lat, CONFIG.location.lon),
+        holeKm2: ozoneHole(ozone),
+        scale: OZONE_SCALE,
+      });
+    } else {
+      setOverlay(null);
+      climatePanel.setLayer('none');
+    }
+  } catch {
+    if (wanted !== layer) return;
+    setOverlay(null);
+    climatePanel.setLayer(wanted, { error: 'Dati non ancora scaricati: arrivano entro pochi minuti, con la rete attiva' });
+  }
+}
+
+function loadClimateSeries() {
+  loadSeries().then((s) => climatePanel.setSeries(s)).catch(() => {});
+}
+
+window.astroLayer = (name) => {
+  layer = name;
+  showLayer();
+};
+
+window.astroData = () => {
+  anomalyGrid = null;
+  ozone = null;
+  for (const k of Object.keys(textures)) { textures[k].dispose(); delete textures[k]; }
+  loadClimateSeries();
+  showLayer();
+};
+
 window.addEventListener('resize', resize);
 resize();
+loadClimateSeries();
+showLayer();
 requestAnimationFrame(frame);
