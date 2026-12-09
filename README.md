@@ -1,71 +1,104 @@
-<img src="app/AppIcon-1024.png" alt="Icona di Astro Sfondo: sistema solare stilizzato" width="128" align="right">
+<img src="app/AppIcon-1024.png" alt="Astro Sfondo icon: a stylised solar system" width="128" align="right">
 
 # Astro Sfondo
 
-Sfondo animato per macOS che mostra la Terra, la Luna e le stagioni **come sono in questo
-istante**: una sorta di calendario perpetuo astronomico sulla Scrivania.
+A live desktop wallpaper for macOS that shows the Earth, the Moon and the seasons **as they are at
+this very moment**, together with the state of the climate as measured by the EU's Copernicus
+programme: an astronomical perpetual calendar, and a climate dashboard, behind your desktop icons.
 
-![Astro Sfondo il 21 dicembre 2026 alle 17:00: solstizio d'inverno, asse terrestre inclinato lontano dal Sole, Europa già al buio con le luci delle città, Luna gibbosa crescente](docs/anteprima.jpg)
+![Astro Sfondo on 9 December 2026: the Earth coloured by the Copernicus ERA5 near-surface air temperature anomaly, the Moon at new moon, the almanac panel on the left and the Copernicus climate panel on the right](docs/anteprima.jpg)
 
-*Il solstizio d'inverno 2026 alle 17:00 (ora italiana), con la località predefinita Greenwich.*
+*9 December 2026, with the ERA5 temperature anomaly layer from the Copernicus Climate Change
+Service and the default location, Greenwich. The app's interface is in Italian.*
 
-> **English summary.** A live macOS desktop wallpaper showing the Earth as it is right now:
-> real rotation, day/night terminator with city lights, axial tilt relative to the Sun through
-> the seasons, the Moon at its true position and phase, a heliocentric orrery and an almanac
-> panel (sunrise/sunset, season, moon phases). Native Swift wrapper around a WebGL page
-> (three.js), with low-precision ephemerides validated against PyEphem and NASA public-domain
-> imagery. Download the `.dmg` from Releases or build from source. UI is in Italian;
-> translations and contributions are welcome. License: AGPL-3.0-only.
+## What it shows
 
-## Cosa mostra
+- **The Earth in real time.** It turns with sidereal time, the night side shows city lights,
+  the axis is tilted by 23.44° and leans towards or away from the Sun as the seasons change, and
+  a dot marks the chosen location. Daytime imagery comes from the **Copernicus Sentinel-2**
+  satellites of the European Space Agency.
+- **The Moon** at its true position along its orbit, always showing the Earth the same face.
+- **An almanac panel** with the time and date, day of the year and ISO week; the astronomical
+  season, its progress and the next equinox or solstice; sunrise, solar noon, sunset and day
+  length for your location; the Moon's phase, illumination and age, and the next phases.
+- **An orrery** seen from above the ecliptic north pole: the Earth's orbit with months, equinoxes,
+  solstices, the axis and the Moon.
+- **A climate panel** based on Copernicus data:
+  - global warming today: the daily global mean near-surface air temperature relative to
+    pre-industrial times (1850-1900) and to 1991-2020;
+  - the daily profile of the current year against the previous one and the 1.5 °C threshold of
+    the Paris Agreement;
+  - the "warming stripes", one per year from 1940.
+- **An optional data layer on the globe**, chosen from the menu bar:
+  - **temperature anomaly**: the most recent daily ERA5 map, in a blue–white–red scale from
+    −10 °C to +10 °C relative to the 1991-2020 average for that day, with the value at your
+    location;
+  - **total column ozone**: the latest 3-hourly CAMS field in Dobson units, with the value at
+    your location and the area of the Antarctic ozone hole (below 220 DU).
+- **Light ambient animation**: twinkling stars and slowly drifting clouds.
 
-- **La Terra in tempo reale**: rotazione secondo il tempo siderale, notte con le luci delle
-  città, asse inclinato di 23,44° che si volge verso il Sole o lontano da esso con le stagioni,
-  e un puntino sul luogo scelto.
-- **La Luna** nella posizione reale sulla sua orbita, con la faccia visibile rivolta alla Terra.
-- **Un pannello-calendario**: ora, data, giorno dell'anno e settimana; stagione con avanzamento
-  e prossimo equinozio o solstizio; alba, mezzogiorno, tramonto e durata del giorno; fase,
-  illuminazione ed età della Luna con le fasi successive.
-- **Un planetario** visto dal polo nord dell'eclittica: orbita terrestre con mesi, equinozi,
-  solstizi, l'asse e la Luna.
-- **Animazioni d'ambiente leggere**: le stelle brillano, le nuvole scorrono lentamente.
+## Copernicus and ESA data
 
-## Precisione
+| What | Source | How it reaches the app |
+|---|---|---|
+| Daytime Earth | Sentinel-2 cloudless 2016 by EOX, made from Copernicus Sentinel-2 data (ESA) | included in the repository (CC BY 4.0) |
+| Global mean temperature, 1940 to date | ERA5 reanalysis, Copernicus Climate Change Service (C3S), via [Climate Pulse](https://pulse.climate.copernicus.eu) | downloaded daily |
+| Daily temperature anomaly map | ERA5, C3S, via Climate Pulse | downloaded daily, when the layer is on |
+| Total column ozone | Copernicus Atmosphere Monitoring Service (CAMS), via the ECMWF public WMS | downloaded every 3 hours, when the layer is on |
 
-`web/astro.js` usa effemeridi a bassa precisione, confrontate con PyEphem su più date:
+Data are fetched every 3 hours and on wake, and only what has changed is downloaded. Everything is
+kept in `~/Library/Application Support/AstroSfondo/copernicus/`, so the wallpaper keeps working
+offline with the last data it received. No account or API key is needed.
 
-| Grandezza | Scarto massimo |
+Downloads are made by `/usr/bin/curl`, the command-line tool that ships with macOS, rather than by
+the app itself. Outgoing-connection firewalls such as LuLu usually allow Apple's own tools, so
+they will not ask for a new permission every time the app is rebuilt.
+
+Pre-industrial warming is the ERA5 anomaly relative to 1991-2020 plus 0.88 °C, the offset C3S uses
+in its *Global Climate Highlights*. Sources, licences and credits are listed in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+## Accuracy
+
+`web/astro.js` uses low-precision ephemerides, checked against PyEphem on several dates:
+
+| Quantity | Largest error |
 |---|---|
-| Posizione del Sole | 0,003° |
-| Posizione della Luna | 0,04° |
-| Rotazione terrestre (tempo siderale) | 1,2 s |
-| Fasi lunari | 9 min |
-| Equinozi e solstizi | 7 min |
-| Alba e tramonto | 2 s |
+| Position of the Sun | 0.003° |
+| Position of the Moon | 0.04° |
+| Earth's rotation (sidereal time) | 1.2 s |
+| Moon phases | 9 min |
+| Equinoxes and solstices | 7 min |
+| Sunrise and sunset | 2 s |
 
-Elementi decorativi e non reali: le nuvole sono generate al computer (non sono quelle di oggi) e
-la distanza della Luna è ridotta per farla stare sullo schermo.
+The temperature anomaly map is decoded exactly as Climate Pulse encodes it: its area-weighted
+global mean reproduces the official daily value to within 0.02 °C (+0.933 °C against +0.919 °C
+for 7 December 2026). Ozone values are shown as the 20-25 DU classes of the CAMS colour scale.
 
-## Installazione
+Decorative rather than real: the clouds are generated procedurally, not today's clouds, and the
+Moon's distance is reduced so that it fits on screen.
 
-Serve macOS 14 o successivo, su Mac Apple Silicon o Intel.
+## Installation
 
-### Dal file .dmg (consigliata)
+You need macOS 14 or later, on an Apple silicon or Intel Mac.
 
-1. Scarica `AstroSfondo-<versione>.dmg` dalla pagina
-   [Releases](https://github.com/EdoardoMariaMontagna/astro-sfondo/releases).
-2. Aprilo e trascina **Astro Sfondo** in **Applicazioni**.
-3. Apri Astro Sfondo da Applicazioni. La prima volta macOS lo blocca, perché l'app non è firmata
-   con un certificato Apple a pagamento: vai in **Impostazioni di Sistema → Privacy e sicurezza**,
-   scorri fino al messaggio su Astro Sfondo e scegli **Apri comunque**. Serve una volta sola.
-4. Lo sfondo parte e da allora si avvia a ogni accesso (lo si disattiva dal menu).
+### From the .dmg (recommended)
 
-Per disinstallare: dal menu del mappamondo togli la spunta da **Apri all'accesso**, scegli
-**Esci da Astro Sfondo** (rimette lo sfondo di prima) e sposta l'app nel Cestino.
+1. Download `AstroSfondo-V.yyyy-mm-dd.dmg` from the
+   [Releases](https://github.com/EdoardoMariaMontagna/astro-sfondo/releases) page.
+2. Open it and drag **Astro Sfondo** to **Applications**.
+3. Open Astro Sfondo from Applications. The first time, macOS blocks it, because the app is not
+   signed with a paid Apple certificate: go to **System Settings → Privacy & Security**, scroll to
+   the message about Astro Sfondo and choose **Open Anyway**. You only need to do this once.
+4. The wallpaper starts and from then on opens at every login (this can be turned off from the
+   menu).
 
-### Dai sorgenti
+To uninstall: in the globe menu, untick **Apri all'accesso** (open at login), choose **Esci da
+Astro Sfondo** (quit, which restores your previous wallpaper) and move the app to the Bin.
 
-Servono anche i Command Line Tools di Apple (`xcode-select --install`).
+### From source
+
+You also need Apple's Command Line Tools (`xcode-select --install`).
 
 ```bash
 git clone https://github.com/EdoardoMariaMontagna/astro-sfondo.git
@@ -73,78 +106,103 @@ cd astro-sfondo
 ./install.sh
 ```
 
-`install.sh` compila l'app in `/Applications/Astro Sfondo.app` (serve un utente amministratore) e
-attiva due avvii automatici: l'app all'accesso, che launchd riavvia se si chiude per errore, e
-una verifica giornaliera che controlla che tutto funzioni e ripara ricompilando dai sorgenti.
-Compilata sul proprio Mac, l'app non ha il marchio di quarantena e Gatekeeper non chiede nulla.
+`install.sh` builds the app into `/Applications/Astro Sfondo.app` (an administrator account is
+required) and sets up two login agents: the app itself, which launchd restarts if it ever
+crashes, and a daily health check that makes sure everything works and repairs the app by
+rebuilding it from source. Built on your own Mac, the app carries no quarantine flag and
+Gatekeeper asks nothing.
 
-Per disinstallare, rimettendo lo sfondo precedente: `./uninstall.sh`.
+To uninstall and restore your previous wallpaper: `./uninstall.sh`.
 
-## Uso e personalizzazione
+## Using and customising it
 
-- L'icona del **mappamondo** nella barra dei menu permette di ricaricare lo sfondo, mettere in
-  pausa le animazioni, scegliere se aprirlo all'accesso o uscire. Uscendo dal menu si rimette lo
-  sfondo originale. Nell'installazione dai sorgenti mostra anche l'esito dell'ultima verifica.
-- Aprire **Astro Sfondo** da Applicazioni o dal Launchpad quando è già attivo ne apre il menu:
-  non partono mai due sfondi sovrapposti.
-- **Personalizza luogo e impostazioni…** nel menu apre il file delle impostazioni personali, con
-  solo le voci da cambiare rispetto a `web/config.js` (luogo, fotogrammi al secondo, distanza della
-  Luna). Ad esempio:
-  ```js
-  export const CONFIG = { location: { name: 'Parigi', lat: 48.8566, lon: 2.3522 } };
-  ```
-  Dopo averlo salvato, scegli **Ricarica lo sfondo**. Il luogo predefinito è Greenwich e gli
-  orari si mostrano nel fuso orario del Mac. Il file è `web/config.local.js` (escluso da git)
-  nell'installazione dai sorgenti, `~/Library/Application Support/AstroSfondo/config.local.js`
-  in quella dal `.dmg`.
-- Per provare altre date:
-  `"/Applications/Astro Sfondo.app/Contents/MacOS/AstroSfondo" --query "?t=2027-06-21T12:00:00Z&speed=3600"`
+The globe icon in the menu bar holds every option. Its labels are in Italian:
 
-## Come funziona
+| Menu item | What it does |
+|---|---|
+| **Ricarica lo sfondo** | reloads the wallpaper |
+| **Metti in pausa le animazioni** | pauses the ambient animation; Earth, Moon and clock stay exact |
+| **Personalizza luogo e impostazioni…** | opens your personal settings file (see below) |
+| **Dati Copernicus** | chooses the layer on the globe (*Vista naturale*, natural view; temperature anomaly; ozone), refreshes the data now and shows when they were last updated |
+| **Apri all'accesso** | opens the wallpaper at login (`.dmg` installs only) |
+| **Esci da Astro Sfondo** | quits and restores your previous wallpaper |
 
-```
-app/main.swift   finestra al livello della Scrivania (sotto le icone, su tutti gli Spaces)
-                 con una WKWebView; serve web/ con lo schema astro:// perché WebGL richiede
-                 texture della stessa origine; ogni 3 minuti e a ogni cambio di Scrivania
-                 imposta come sfondo di sistema un'istantanea della scena, che macOS mostra
-                 mentre si spostano i widget, in Mission Control e nella schermata di blocco
-app/icona.swift  disegna l'icona (swift app/icona.swift rigenera app/AppIcon.icns)
-web/astro.js     effemeridi (Sole, Luna, fasi, stagioni, alba e tramonto)
-web/main.js      scena three.js: eclittica orizzontale, scena che ruota con il Sole
-                 (illuminazione sempre da sinistra), asse inclinato, rotazione siderale
-web/nuvole.js    nuvole generate all'avvio con rumore frattale 3D, distribuite per latitudine
-web/panel.js     pannello-calendario
-web/orrery.js    planetario 2D
-build.sh         compila e installa l'app per l'uso dai sorgenti
-release.sh       crea il .dmg universale (Apple Silicon e Intel) per le Releases
-verifica.sh      verifica automatica (all'accesso e alle 13): app attiva, firma, blocchi di
-                 Gatekeeper, scena davvero disegnata (luminosità del globo in un'istantanea),
-                 sfondo di sistema; ripara riavviando o ricompilando dai sorgenti locali;
-                 segnala nuove versioni di three.js senza installarle
+Installed from source, the menu also shows the result of the last health check.
+
+Opening **Astro Sfondo** from Applications or Launchpad while it is running opens this menu: two
+wallpapers never run at once.
+
+**Personal settings.** The location (Greenwich by default), the frames per second of the ambient
+animation and the Moon's distance are set in `web/config.js`. To change them, put only the values
+you want in a personal file:
+
+```js
+export const CONFIG = { location: { name: 'Paris', lat: 48.8566, lon: 2.3522 } };
 ```
 
-L'app non fa connessioni di rete. Consumo misurato su un M1 Pro: circa il 13% di un core e
-340 MB di memoria, con pausa automatica a schermo spento o Scrivania coperta.
+then choose **Ricarica lo sfondo**. The file is `web/config.local.js` (ignored by git) for source
+installs and `~/Library/Application Support/AstroSfondo/config.local.js` for `.dmg` installs.
+Times are shown in your Mac's time zone.
 
-Le immagini di Terra e Luna sono della NASA, di pubblico dominio: fonti e crediti in
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+**Other dates.** To see any moment, with any layer:
 
-## Contribuire
+```bash
+"/Applications/Astro Sfondo.app/Contents/MacOS/AstroSfondo" --query "?t=2027-06-21T12:00:00Z&speed=3600&layer=o3"
+```
 
-Idee e richieste di modifica sono benvenute, per esempio:
+## How it works
 
-- traduzione dell'interfaccia;
-- stelle e costellazioni reali da un catalogo;
-- nuvole reali da una fonte di pubblico dominio;
-- aggiornamento a una versione più recente di three.js.
+```
+app/main.swift         desktop-level window (below the icons, on every Space) with a WKWebView;
+                       serves web/ through the astro:// scheme, since WebGL needs textures from the
+                       same origin, and the Copernicus data as astro://app/dati/; downloads the data
+                       with curl; every 3 minutes, and on every change of Space, sets a snapshot of
+                       the scene as the system wallpaper, which macOS shows while widgets are moved,
+                       in Mission Control and on the lock screen
+app/icona.swift        draws the icon (swift app/icona.swift regenerates app/AppIcon.icns)
+web/astro.js           ephemerides: Sun, Moon, phases, seasons, sunrise and sunset
+web/main.js            three.js scene: ecliptic plane horizontal, scene turning with the Sun (light
+                       always from the left), tilted axis, sidereal rotation, data layer
+web/clima.js           Copernicus data: ERA5 series, "rg16" anomaly map, CAMS ozone classes,
+                       ozone hole area, colour scales and textures
+web/clima-pannello.js  climate panel: warming, daily profile, warming stripes, legend
+web/nuvole.js          clouds generated at start-up from 3D fractal noise, distributed by latitude
+web/panel.js           almanac panel
+web/orrery.js          2D orrery
+build.sh               builds and installs the app for source installs
+release.sh             builds the universal .dmg (Apple silicon and Intel) for the Releases page
+verifica.sh            daily health check: app running, code signature, Gatekeeper refusals, scene
+                       actually drawn (brightness of the globe in a snapshot), system wallpaper;
+                       repairs by restarting or rebuilding from local source; reports new versions
+                       of three.js without installing them
+```
 
-## Licenza
+Measured on an M1 Pro: about 13% of one CPU core and 340 MB of memory, with automatic pausing
+when the screen is off or the desktop is covered.
+
+## Versions
+
+Releases are named after the date they were pushed, in the form **V.yyyy-mm-dd** (for example
+`V.2026-12-09`). The same date, as `yyyy.mm.dd`, is the app's version number in macOS.
+
+## Contributing
+
+Ideas and pull requests are welcome, for example:
+
+- an English (or any other) translation of the interface;
+- real stars and constellations from a catalogue;
+- more Copernicus layers, such as sea surface temperature or sea ice, which Climate Pulse also
+  publishes;
+- real clouds from a public-domain source;
+- an update to a newer version of three.js.
+
+## Licence
 
 Copyright (C) 2026 Edoardo Maria Montagna
 
-Questo programma è software libero: puoi ridistribuirlo e/o modificarlo secondo i termini della
-GNU Affero General Public License, versione 3 (solo la versione 3), come pubblicata dalla Free
-Software Foundation. È distribuito nella speranza che sia utile, ma SENZA ALCUNA GARANZIA. Il
-testo completo è in [LICENSE](LICENSE).
+This program is free software: you can redistribute it and/or modify it under the terms of the
+GNU Affero General Public License, version 3 only, as published by the Free Software Foundation.
+It is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY. The full text is in
+[LICENSE](LICENSE).
 
 SPDX-License-Identifier: `AGPL-3.0-only`
