@@ -159,7 +159,42 @@ if (( ! user_quit )) && pid=$(app_pid) && [[ -n $pid ]]; then
   if [[ $wallpaper != "$SUPPORT"/* ]]; then
     warnings+=("Lo sfondo di sistema non è quello di Astro Sfondo: $wallpaper")
   fi
+
+  # 7b. Consumo di CPU dell'app, media di 10 secondi (a riposo sta intorno al 5-10%)
+  cpu=$(top -l 6 -s 2 -pid "$pid" -stats cpu 2>/dev/null | awk '/^%CPU/{n++; next} n>1 && $1 ~ /^[0-9.]+$/ {s+=$1; c++} END{if (c) printf "%.0f", s/c}')
+  log "CPU media dell'app: ${cpu:-?}%"
+  if [[ -n $cpu ]] && (( cpu > 30 )); then
+    warnings+=("L'app consuma molta CPU: ${cpu}% in media su 10 secondi")
+  fi
 fi
+
+# 7c. Stabilità dall'ultima verifica: eventi registrati dall'app e rapporti di crash
+EVENTS="$SUPPORT/eventi.log"
+if [[ -f $EVENTS ]]; then
+  rebuilt=$(awk -v s="$since" '$1 >= s && $2 == "finestre"' "$EVENTS" | wc -l | tr -d ' ')
+  restarted=$(awk -v s="$since" '$1 >= s && $2 == "motore-web"' "$EVENTS" | wc -l | tr -d ' ')
+  notices=$(awk -v s="$since" '$1 >= s && $2 == "avvisi-schermo" {n += $3} END {print n + 0}' "$EVENTS")
+  log "eventi: finestre ricreate $rebuilt, motore web riavviato $restarted, raffiche di avvisi sullo schermo $notices"
+  (( rebuilt > 5 )) && warnings+=("Lo sfondo ha ricreato le sue finestre $rebuilt volte: lo schermo cambia configurazione spesso")
+  (( restarted > 0 )) && warnings+=("Il motore di disegno si è chiuso $restarted volte ed è stato riavviato")
+  tail -n 2000 "$EVENTS" > "$EVENTS.tmp" && mv "$EVENTS.tmp" "$EVENTS"
+fi
+# i crash durante una ricompilazione ("Launch Constraint Violation") non sono guasti dell'app
+crashes=0
+for report in $HOME/Library/Logs/DiagnosticReports/AstroSfondo-*.ips(N); do
+  (( $(stat -f %m "$report") >= since )) || continue
+  grep -q "Launch Constraint Violation" "$report" && continue
+  (( crashes++ ))
+done
+log "crash dell'app: $crashes"
+(( crashes > 0 )) && warnings+=("L'app è andata in crash $crashes volte (rapporti in ~/Library/Logs/DiagnosticReports)")
+
+# 7d. Rampe HDR dello schermo (solo schermi XDR): le chiede un'altra app quando mostra contenuti HDR.
+# Non sono un guasto dello sfondo, ma alterano per un attimo luminosità e saturazione di tutto lo schermo.
+edr=$(/usr/bin/log show --style compact --start "$(date -r $since '+%Y-%m-%d %H:%M:%S')" \
+  --predicate 'process == "corebrightnessd" AND eventMessage CONTAINS "EDRHeadroomRequest"' 2>/dev/null | grep -c '^20')
+log "rampe HDR dello schermo: $edr"
+(( edr > 20 )) && infos+=("Lo schermo è passato in HDR $edr volte: lo chiede un'altra app che mostra contenuti HDR")
 
 # 8. Nuove versioni di three.js: solo segnalazione, una volta a settimana
 installed=$(<web/vendor/VERSION)

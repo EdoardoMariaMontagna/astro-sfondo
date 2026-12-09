@@ -60,9 +60,10 @@ enum ClimateLayer: String, CaseIterable {
 final class CopernicusFeed {
     private let queue = DispatchQueue(label: "local.astrosfondo.copernicus", qos: .utility)
     private var running = false
-    var onUpdate: (() -> Void)?
     private(set) var lastSuccess: Date?
     private(set) var lastError: String?
+    // Chiamata a fine controllo: true solo se è stato scaricato qualcosa di nuovo
+    var onUpdate: ((Bool) -> Void)?
 
     private static let pulse = "https://sites.ecmwf.int/data/climatepulse"
     private static let ozoneWMS = "https://eccharts.ecmwf.int/wms/?token=public&service=WMS&version=1.3.0&request=GetMap"
@@ -100,6 +101,7 @@ final class CopernicusFeed {
             running = true
             defer { running = false }
             var errors: [String] = []
+            var changed = false
 
             let statusURL = "\(Self.pulse)/status/climpulse_status.json"
             if download(statusURL, to: "climpulse_status.json", magic: Array("{".utf8)),
@@ -109,6 +111,7 @@ final class CopernicusFeed {
                 if force || readText("serie.data") != day {
                     if download("\(Self.pulse)/data/series/era5_daily_series_2t_global.csv", to: "t2m_globale.csv", magic: Array("#".utf8)) {
                         try? day.write(to: file("serie.data"), atomically: true, encoding: .utf8)
+                        changed = true
                     } else { errors.append("serie della temperatura globale") }
                 }
                 if layer == .temperature, force || readText("t2m.data") != day {
@@ -116,6 +119,7 @@ final class CopernicusFeed {
                     let url = "\(Self.pulse)/maps/webp/daily/2t/anomaly/\(year)/climpulse_map_era5_daily_2t_anomaly_\(day).webp"
                     if download(url, to: "t2m_anomalia.webp", magic: Array("RIFF".utf8)) {
                         try? day.write(to: file("t2m.data"), atomically: true, encoding: .utf8)
+                        changed = true
                     } else { errors.append("mappa dell'anomalia di temperatura") }
                 }
             } else { errors.append("stato di Climate Pulse") }
@@ -133,6 +137,7 @@ final class CopernicusFeed {
                     if download("\(Self.ozoneWMS)&time=\(stamp)", to: "ozono.png", magic: png)
                         || download(Self.ozoneWMS, to: "ozono.png", magic: png) {
                         try? stamp.write(to: file("ozono.ora"), atomically: true, encoding: .utf8)
+                        changed = true
                     } else { errors.append("mappa dell'ozono") }
                 }
             }
@@ -140,7 +145,7 @@ final class CopernicusFeed {
             DispatchQueue.main.async { [self] in
                 if errors.isEmpty { lastSuccess = Date(); lastError = nil }
                 else { lastError = "Non scaricati: " + errors.joined(separator: ", ") }
-                onUpdate?()
+                onUpdate?(changed)
             }
         }
     }
@@ -163,15 +168,37 @@ func screenID(_ screen: NSScreen) -> String {
     (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.stringValue ?? "0"
 }
 
+// Registro degli eventi di instabilità (finestre ricreate, motore web riavviato), letto da
+// verifica.sh: una riga "secondi-epoch evento [dettaglio]"
+let eventsLog = supportFolder.appendingPathComponent("eventi.log")
+func logEvent(_ name: String, _ detail: String = "") {
+    let line = "\(Int(Date().timeIntervalSince1970)) \(name)\(detail.isEmpty ? "" : " " + detail)\n"
+    if let handle = try? FileHandle(forWritingTo: eventsLog) {
+        handle.seekToEndOfFile()
+        handle.write(Data(line.utf8))
+        try? handle.close()
+    } else {
+        try? line.write(to: eventsLog, atomically: true, encoding: .utf8)
+    }
+}
+
+// L'istantanea si cattura sul thread principale, ma la compressione JPEG di un'immagine Retina
+// richiede decine di millisecondi: la si fa in background per non bloccare l'interfaccia
 func snapshotJPEG(_ webView: WKWebView, completion: @escaping (Data?) -> Void) {
     webView.takeSnapshot(with: nil) { image, _ in
-        guard let image, let tiff = image.tiffRepresentation,
-              let jpeg = NSBitmapImageRep(data: tiff)?
-                  .representation(using: .jpeg, properties: [.compressionFactor: 0.92]) else {
+        guard let cgImage = image?.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
             completion(nil)
             return
         }
-        completion(jpeg)
+        DispatchQueue.global(qos: .utility).async {
+            let data = NSMutableData()
+            var ok = false
+            if let dest = CGImageDestinationCreateWithData(data, "public.jpeg" as CFString, 1, nil) {
+                CGImageDestinationAddImage(dest, cgImage, [kCGImageDestinationLossyCompressionQuality: 0.92] as CFDictionary)
+                ok = CGImageDestinationFinalize(dest)
+            }
+            DispatchQueue.main.async { completion(ok ? data as Data : nil) }
+        }
     }
 }
 
@@ -260,9 +287,11 @@ final class LocalFiles: NSObject, WKURLSchemeHandler {
 // presente in tutte le Scrivanie (Spaces) e trasparente ai clic
 final class DesktopWindow: NSWindow {
     let webView: WKWebView
+    let screenKey: String // schermo per cui la finestra è stata creata
 
     init(screen: NSScreen, configuration: WKWebViewConfiguration, query: String) {
         webView = WKWebView(frame: .zero, configuration: configuration)
+        screenKey = screenID(screen)
         super.init(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
         level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)))
         collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
@@ -333,7 +362,9 @@ final class WallpaperSync {
     }
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavigationDelegate {
+    private var screenChangeWork: DispatchWorkItem?
+    private var screenNotices = 0
     private let wallpaper = WallpaperSync()
     private let feed = CopernicusFeed()
     private var feedTimer: Timer?
@@ -424,7 +455,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         // Dati Copernicus: subito dopo l'avvio, poi ogni 3 ore (l'ozono CAMS ha passi di 3 ore)
-        feed.onUpdate = { [weak self] in self?.copernicusDataUpdated() }
+        feed.onUpdate = { [weak self] changed in self?.copernicusDataUpdated(changed) }
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in self?.feed.refresh(layer: .current) }
         feedTimer = Timer.scheduledTimer(withTimeInterval: 3 * 3600, repeats: true) { [weak self] _ in
             self?.feed.refresh(layer: .current)
@@ -464,7 +495,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
                                                object: nil, queue: .main) { [weak self] _ in
-            self?.buildWindows()
+            self?.screensChanged()
         }
         // Ogni Scrivania (Space) ha il proprio sfondo di sistema: arrivandoci lo si aggiorna subito
         workspace.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil,
@@ -481,9 +512,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         windows.forEach { $0.close() }
         let query = argument("--query") ?? "?layer=\(ClimateLayer.current.rawValue)"
         windows = NSScreen.screens.map {
-            DesktopWindow(screen: $0, configuration: configuration, query: query)
+            let window = DesktopWindow(screen: $0, configuration: configuration, query: query)
+            window.webView.navigationDelegate = self
+            return window
         }
         windows.forEach { $0.orderFrontRegardless() }
+    }
+
+    // macOS avvisa che "i parametri dello schermo sono cambiati" anche per cose che non toccano lo
+    // sfondo, come la barra dei menu che compare o i passaggi a tutto schermo, a volte decine di
+    // volte al secondo. Ricreare le finestre a ogni avviso ricaricava la pagina centinaia di volte
+    // (picchi di CPU e schermo che sfarfalla): si aspetta che gli avvisi cessino e si interviene solo
+    // se gli schermi sono davvero cambiati.
+    private func screensChanged() {
+        screenNotices += 1
+        screenChangeWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.applyScreenChanges() }
+        screenChangeWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: work)
+    }
+
+    private func applyScreenChanges() {
+        let notices = screenNotices
+        screenNotices = 0
+        let screens = NSScreen.screens
+        let sameScreens = screens.count == windows.count
+            && zip(screens, windows).allSatisfy { screenID($0) == $1.screenKey }
+        if sameScreens {
+            // stessi schermi: se è cambiata la risoluzione si adatta la finestra, senza ricaricare
+            for (screen, window) in zip(screens, windows) where window.frame != screen.frame {
+                window.setFrame(screen.frame, display: true)
+            }
+            if notices > 10 { logEvent("avvisi-schermo", "\(notices)") }
+            return
+        }
+        logEvent("finestre", "\(windows.count)→\(screens.count) schermi, \(notices) avvisi")
+        buildWindows()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in self?.syncWallpaper() }
+    }
+
+    // Il processo che esegue la pagina può chiudersi (memoria, errore del processo grafico):
+    // senza questo la Scrivania resterebbe nera fino al riavvio dell'app
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        logEvent("motore-web")
+        webView.reload()
     }
 
     // Ferma le animazioni quando non servono: pausa scelta dall'utente, schermo spento,
@@ -603,9 +675,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     // Nuovi dati salvati: la pagina li rilegge senza ricaricarsi
-    private func copernicusDataUpdated() {
-        windows.forEach { $0.webView.evaluateJavaScript("window.astroData && window.astroData()") }
+    // Solo se è arrivato qualcosa di nuovo la pagina rilegge e ridecodifica i dati: prima lo faceva
+    // a ogni controllo, cioè a ogni risveglio dello schermo
+    private func copernicusDataUpdated(_ changed: Bool) {
         refreshDataMenu()
+        guard changed else { return }
+        windows.forEach { $0.webView.evaluateJavaScript("window.astroData && window.astroData()") }
         DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in self?.syncWallpaper() }
     }
 
