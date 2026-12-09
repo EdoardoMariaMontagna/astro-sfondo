@@ -177,8 +177,79 @@ verifica.sh            daily health check: app running, code signature, Gatekeep
                        of three.js without installing them
 ```
 
-Measured on an M1 Pro: about 13% of one CPU core and 340 MB of memory, with automatic pausing
-when the screen is off or the desktop is covered.
+Measured on an M1 Pro: about 12-13% of one CPU core and about 430 MB of memory across the app and
+its WebKit processes, with automatic pausing when the screen is off or the desktop is covered. See
+[Energy saving](#energy-saving-risparmio-energetico) for where this cost comes from and how to
+lower it.
+
+## Energy saving (Risparmio energetico)
+
+The published code favours image quality. These measurements were made to find out where the
+wallpaper's cost actually comes from, and are offered as a starting point for anyone who wants to
+rebuild it with different parameters. **None of these changes is applied to the published code.**
+
+**How it was measured.** MacBook Pro 16-inch with M1 Pro (MacBookPro18,1), macOS 27.2.1, built-in
+Liquid Retina XDR display with ProMotion (120 Hz), scaled to 1,312 × 848 points (2,624 × 1,696
+pixels), natural view. Each variant ran for 45-60 seconds after a restart and was sampled with
+`top` every 3 seconds, adding up the app and its three WebKit processes (page, graphics, network).
+"Energy" is macOS's energy impact. Repeated runs differ by about half a point.
+
+| Variant | Total CPU (one core = 100%) | Energy | Page memory |
+|---|---|---|---|
+| Published code (15 fps, Retina 2×, antialiasing) | 12.5% | 13.1 | 361-378 MB |
+| 8 fps instead of 15 | 12.7% | 13.0 | 360 MB |
+| Scene almost still (one frame every 30 s) | 9.2% | 9.8 | 355 MB |
+| Timer instead of `requestAnimationFrame` | 10.5% | 11.7 | 361 MB |
+| Timer and no antialiasing | **9.6%** | **10.2** | **242 MB** |
+| Timer and 1.5× resolution (with antialiasing) | 10.2% | 10.9 | 281 MB |
+
+**What helps.**
+
+- **A timer instead of `requestAnimationFrame` (about −2 points).** The frame loop in
+  `web/main.js` asks to be called back on every screen refresh and then skips the frames it does
+  not need. On a ProMotion display that is up to 120 wake-ups a second, for both the page and the
+  app, even though only 15 frames are drawn. This is also why lowering `fps` in `web/config.js`
+  changes nothing on its own. To use a timer:
+
+  ```js
+  // web/main.js: schedule the next frame first, at the chosen rate
+  function frame() {
+    setTimeout(frame, paused ? 30000 : 1000 / CONFIG.fps);
+    const ts = performance.now();
+    lastFrame = ts;
+    // …the rest of the function is unchanged
+  }
+
+  // at the end of the file, instead of requestAnimationFrame(frame):
+  frame();
+  ```
+
+  If you adopt it, also restart the timer in `window.astroPause`. Otherwise, when the animations
+  resume after a pause, the next frame can take up to 30 seconds to arrive.
+
+- **No antialiasing (about −120 MB of memory, −33%).** In the options of `THREE.WebGLRenderer` in
+  `web/main.js`, set `antialias: false`. Antialiasing multiplies the scene's drawing buffers by four,
+  which for a canvas the size of a Retina screen means more than 100 MB. On a 2× display,
+  screenshots of the same moment with and without it could not be told apart. On a 1× display,
+  edges such as the globe's outline and the Moon's orbit would look jagged, so keep it there.
+
+**What does not help.**
+
+- **Fewer frames per second** (`fps` in `web/config.js`): no measurable gain while the loop still
+  follows the screen's refresh rate (see above).
+- **A lower resolution** (`renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5))`):
+  smaller savings than turning antialiasing off, and a visibly softer scene.
+- **Releasing the images after they reach the graphics card** (setting the textures' source data
+  to `null`): memory does not go down, because WebKit keeps the decoded images in its own cache.
+
+**The floor.** Even with the scene almost still, about 9 points of CPU remain. Sampling shows the
+app and the page mostly waiting, so this is the overhead of using WebKit as a wallpaper: its
+separate processes, its link to the screen's refresh and the compositing of a full-screen layer.
+Only a native renderer (Metal or SceneKit) could remove it. This has not been tried or measured.
+
+**Already built in.** The animations pause on their own when the screen is off, the session is
+locked or the desktop is covered, and they can be paused from the menu. Copernicus data are
+decoded again only when new data arrive.
 
 ## Versions
 
